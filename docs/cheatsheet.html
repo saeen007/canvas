@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>CANVAS cheat sheet</title>
+<link rel="stylesheet" href="play/fonts/fonts.css"><style>
+body { margin: 0 auto; max-width: 980px; padding: 28px 24px 48px; color: #1B1733; background: #fff; font: 400 1rem/1.42 "Barlow", system-ui, sans-serif; }
+h1, h2 { font-family: "Barlow Semi Condensed", "Barlow", sans-serif; font-weight: 700; margin: 0; } h1 { font-size: 2.1rem; margin-bottom: 18px; } h2 { font-size: 1.35rem; color: #B01F68; }
+.g { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(330px, 100%), 1fr)); gap: 20px 34px; } section { border-top: 4px solid #FF78B4; padding-top: 8px; break-inside: avoid; }
+dl { display: grid; grid-template-columns: 8.5em 1fr; gap: 3px 12px; margin: 8px 0; } dt { font-weight: 600; } dd { margin: 0; } a { color: #B01F68; }
+@media print { body { padding: 0; font-size: 10pt; } .g { grid-template-columns: 1fr 1fr; } .links { display: none; } } </style></head><body>
+<h1>CANVAS cheat sheet</h1>
+<div class="g"><section><h2>Draw</h2><dl><dt>SELECT</dt><dd>Move left and right</dd><dt>KNOB1</dt><dd>Move up and down</dd><dt>PLAY</dt><dd>Paint. Hold it and turn to draw a line</dd><dt>REC</dt><dd>Erase, the same way</dd><dt>SEQ</dt><dd>Keep the pen down, or lift it</dd></dl></section><section><h2>Colour</h2><dl><dt>Piano keys</dt><dd>27 colours. KNOB2 steps through them</dd><dt>ALGORITHM</dt><dd>Right adds white, left adds black: nine shades</dd><dt>SEL</dt><dd>Pick up the colour under the cursor</dd><dt>ARP</dt><dd>Fill an area</dd></dl></section><section><h2>Tools</h2><dl><dt>LFO</dt><dd>Mirror: left-right, up-down, both, off</dd><dt>KNOB3, KNOB4</dt><dd>Brush size, zoom</dd><dt>PRESETS</dt><dd>Grid size: 16, 24, 40, 60, 120 or 240 squares across</dd></dl></section><section><h2>Fix</h2><dl><dt>OCT-, OCT+</dt><dd>Undo, redo</dd><dt>REC + HOME</dt><dd>Hold REC, press HOME: clear everything</dd></dl></section><section><h2>View</h2><dl><dt>ENV, FX</dt><dd>Grid lines, black or white paper</dd><dt>HOME</dt><dd>Just the picture</dd><dt>EDIT</dt><dd>Show the controls on the screen</dd></dl></section><section><h2>Pictures: GLO</h2><dl><dt>SELECT</dt><dd>Choose one of six</dd><dt>PLAY</dt><dd>Open it, or start a new one</dd><dt>KNOB1</dt><dd>Size of a new picture</dd><dt>REC</dt><dd>Hold to delete. This can't be undone</dd><dt>GLO</dt><dd>Back to drawing</dd><dt>SAVE</dt><dd>Save now. It also saves itself after about 10 quiet seconds</dd></dl></section></div>
+<p>After a clear or a new grid size, OCT- undoes that change, but not the strokes before it.</p>
+<p class="links"><a href="./">About CANVAS</a> · <a href="play/">Play in your browser</a></p>
+</body></html>

@@ -1,0 +1,13 @@
+{
+  "what": "Turns the FM-1's screen into a pixel art canvas. Two knobs move the cursor, the piano keys are 27 colours in nine shades each, and PLAY paints. With mirror drawing, area fill, undo, zoom, six saved pictures and grids from 16 to 240 squares across.",
+  "author": "Junaid Syed",
+  "kinds": [
+    "other"
+  ],
+  "play": "https://saeen007.github.io/canvas/play/",
+  "cheat": "https://saeen007.github.io/canvas/cheatsheet.html",
+  "video": "https://raw.githubusercontent.com/saeen007/canvas/main/docs/canvas-tour.mp4",
+  "image": "docs/card.png",
+  "color": "#FF78B4",
+  "sounds": "none – all synthesised"
+}

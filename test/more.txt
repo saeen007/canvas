@@ -20,6 +20,8 @@ wait 200
 expect view 0
 expect n 240
 expect slot 1
+# (the PLAY that opened it paints nothing)
+expect painted 0
 tap LFO
 wait 50
 tap LFO

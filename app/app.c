@@ -501,7 +501,7 @@ static struct {
     int32_t cpx, vis;                    /* a cell's pixels on the screen; cells across it */
     char msg[2][24];
     uint32_t msg_until, blink_t, moved_t, edit_t, turn_t[2];
-    uint32_t keys, btn, rec_t;
+    uint32_t keys, btn, rec_t, spent;    /* spent: buttons held since another view: they don't paint here */
     uint8_t sel, newsize;                /* the gallery: the picture picked, a new one's size */
 } ui;
 
@@ -801,6 +801,7 @@ static void view_to(uint32_t v)
     ui.msg_until = 0;
     ui.rec_t = 0;
     ui.pen = ui.lock = 0;
+    ui.spent = ui.btn;
     ui.whole = 1;
     mark();
 }
@@ -962,6 +963,7 @@ static void input(void)
     int32_t e[NE];
     ui.btn = btn;
     ui.keys = keys;
+    ui.spent &= btn;
     for (k = 0; k < NE; k++)
         e[k] = plat_enc((int)k);
     if (ui.view == V_HELP) {
@@ -1000,7 +1002,7 @@ static void input(void)
             if (down >> k & 1u)
                 draw_button(k);
         if (ui.view == V_DRAW) {
-            uint32_t pen = btn >> B_REC & 1u ? 2u : (btn >> B_PLAY & 1u) || ui.lock ? 1u : 0u;
+            uint32_t held = btn & ~ui.spent, pen = held >> B_REC & 1u ? 2u : (held >> B_PLAY & 1u) || ui.lock ? 1u : 0u;
             if (pen != ui.pen) {
                 ui.pen = (uint8_t)pen;
                 stroke();

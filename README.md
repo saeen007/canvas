@@ -2,10 +2,14 @@
 
 Turns the M-VAVE FM-1's 240 x 240 screen into a pixel art canvas.
 
-**Status: first version.** Tested in the simulator, not yet on a real FM-1. `docs/` is the browser version; to serve it,
-switch on GitHub Pages (Settings, Pages, branch main, folder /docs).
+[![Sunset lake, painted in CANVAS](docs/card.png)](https://saeen007.github.io/canvas/)
 
-It keeps its pictures in the FM-1's flash, so it may overwrite what another firmware saved there: back that up first.
+[Play in your browser](https://saeen007.github.io/canvas/play/) · [One-minute video](https://saeen007.github.io/canvas/) ·
+[Cheat sheet](https://saeen007.github.io/canvas/cheatsheet.html)
+
+**Status: first version.** Tested in the simulator, not yet on a real FM-1. By Junaid Syed.
+
+It doesn't read other firmwares' projects or samples. It keeps its pictures in the FM-1's flash, so it may overwrite what another firmware saved there: back that up first.
 
 | Control | What it does |
 | --- | --- |
