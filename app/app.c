@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* CANVAS: the FM-1's screen as a pixel art canvas. SELECT moves the cursor across and K1 up and down; the piano keys
+/* CANVAS: the FM-1's screen as a pixel art canvas. SELECT moves the cursor across and K1 up (right) and down; the piano keys
  * are 27 colours; PLAY paints, REC erases. Part of fm1-base's unity build, after the platform (gfx.c in scope). */
 #include "fastmath.h"
 
@@ -39,8 +39,13 @@ static settings_t set, set_saved;
 static uint32_t lg[LOG_N] PLAT_POOL;         /* x | y << 8 | (len - 1) << 16 | value << 24 | LOG_FIRST */
 static uint32_t lg_lo, lg_pos, lg_hi;        /* counts, never wrapped: the oldest, now, the end of what redo has */
 static uint8_t stroke_new, stroke_lost;
+/* clearing and a new grid size change every cell: the whole picture before is kept instead, and the strokes' list
+ * starts again after it. bk: 0 none, 1 undo goes back to it, 2 it was gone back to (bk_px holds what redo brings) */
+static uint8_t bk_px[240u * 240u] PLAT_POOL;
+static uint32_t bk_n;
+static uint8_t bk, bk_size;                  /* bk_size: it was a grid size, turned on from the same picture */
 
-static void log_clear(void) { lg_lo = lg_pos = lg_hi = 0; stroke_new = 1; stroke_lost = 0; }
+static void log_clear(void) { bk = bk_size = 0; lg_lo = lg_pos = lg_hi = 0; stroke_new = 1; stroke_lost = 0; }
 
 static void stroke(void) { stroke_new = 1; stroke_lost = 0; }
 
@@ -49,9 +54,12 @@ static void log_run(uint32_t y, uint32_t x, uint32_t len, uint32_t old)
     if (stroke_lost)
         return;
     lg[lg_pos % LOG_N] = x | y << 8 | (len - 1u) << 16 | old << 24 | (stroke_new ? LOG_FIRST : 0u);
-    stroke_new = 0;
+    stroke_new = bk_size = 0;
+    if (bk == 2)                             /* drawn on after going back: nothing to redo */
+        bk = 0;
     lg_hi = ++lg_pos;
     if (lg_pos - lg_lo >= LOG_N) {           /* full: the oldest stroke goes, whole */
+        bk = 0;
         do
             lg_lo++;
         while (lg_lo < lg_pos && !(lg[lg_lo % LOG_N] & LOG_FIRST));
@@ -585,6 +593,92 @@ static void pic_open(uint32_t s, uint32_t size)      /* picture s, or a new one 
     zoom_set(0);
 }
 
+static void backup(void)                     /* the picture as it is, kept for undo */
+{
+    memcpy(bk_px, px, n * n);
+    bk_n = n;
+    log_clear();
+    bk = 1;
+}
+static void resized(uint32_t was)            /* n changed: the cursor and the view follow */
+{
+    static int32_t x0, y0, n0, x1 = -1, y1, n1;      /* where the cursor was last put by hand; where this left it */
+    if (x1 != ui.cx || y1 != ui.cy || n1 != (int32_t)was) {
+        x0 = ui.cx;
+        y0 = ui.cy;
+        n0 = (int32_t)was;
+    }                                        /* (always from there: turning back and forth never makes it drift) */
+    ui.cx = x1 = clamp((2 * x0 + 1) * (int32_t)n / (2 * n0), 0, (int32_t)n - 1);
+    ui.cy = y1 = clamp((2 * y0 + 1) * (int32_t)n / (2 * n0), 0, (int32_t)n - 1);
+    n1 = (int32_t)n;
+    zoom_set(0);
+}
+static void bk_swap(void)
+{
+    uint32_t i, m = n > bk_n ? n : bk_n, was = n;
+    for (i = 0; i < m * m; i++) {
+        uint8_t v = px[i];
+        px[i] = bk_px[i];
+        bk_px[i] = v;
+    }
+    n = bk_n;
+    bk_n = was;
+    bk_size = 0;
+    if (n != was)
+        resized(was);
+}
+static int go_back(void)
+{
+    if (undo())
+        return 1;
+    if (bk != 1)
+        return 0;
+    bk_swap();
+    bk = 2;
+    return 1;
+}
+static int go_forward(void)
+{
+    if (bk != 2)
+        return redo();
+    bk_swap();
+    bk = 1;
+    return 1;
+}
+
+static void clear_all(void)
+{
+    backup();
+    memset(px, 0, n * n);
+    touched();
+    mark();
+    app_say("CLEARED", "OCT- UNDOES");
+}
+
+/* the grid a size up or down, the picture scaled to it. Each size is made from the picture as it was before the first
+ * turn, so turning back and forth loses nothing until something is drawn */
+static void grid_size(int32_t d)
+{
+    uint32_t i, x, y, was = n;
+    char t[16];
+    for (i = 0; i + 1u < NSIZES && SIZES[i] != n; i++)
+        ;
+    i = (uint32_t)clamp((int32_t)i + (d > 0 ? 1 : -1), 0, NSIZES - 1);
+    if (SIZES[i] != n) {
+        if (!(bk == 1 && bk_size && !lg_hi))
+            backup();
+        bk_size = 1;
+        n = SIZES[i];
+        for (y = 0; y < n; y++)              /* each cell: the old one under its middle */
+            for (x = 0; x < n; x++)
+                px[y * n + x] = bk_px[(2u * y + 1u) * bk_n / (2u * n) * bk_n + (2u * x + 1u) * bk_n / (2u * n)];
+        touched();
+        resized(was);
+    }
+    size_text(t, n);
+    app_say("GRID", t);
+}
+
 static void view_to(uint32_t v)
 {
     ui.view = (uint8_t)v;
@@ -644,10 +738,15 @@ static void gallery_button(uint32_t k, uint32_t now)
 static void draw_button(uint32_t k)
 {
     static const char *const MIR[4] = {"OFF", "LEFT - RIGHT", "UP - DOWN", "BOTH"};
+    static uint32_t rec_pos, rec_at;         /* the strokes and the time when REC went down */
     uint32_t v;
     switch (k) {
-    case B_PLAY:
     case B_REC:
+        rec_pos = lg_pos;
+        rec_at = plat_ms();
+        stroke();
+        break;
+    case B_PLAY:
         stroke();                            /* (painted by pen_poll) */
         break;
     case B_SEQ:
@@ -675,7 +774,7 @@ static void draw_button(uint32_t k)
         break;
     case B_OCTDN:
     case B_OCTUP:
-        if (k == B_OCTDN ? undo() : redo()) {
+        if (k == B_OCTDN ? go_back() : go_forward()) {
             touched();
             app_say(k == B_OCTDN ? "UNDO" : "REDO", "");
         } else
@@ -700,6 +799,12 @@ static void draw_button(uint32_t k)
         mark();
         break;
     case B_HOME:
+        if (ui.btn >> B_REC & 1u) {          /* REC held: clear */
+            if ((int32_t)(ui.moved_t - rec_at) < 0 && lg_pos > rec_pos)
+                undo();                      /* (the cell REC itself rubbed out: undoing the clear brings all back) */
+            clear_all();
+            break;
+        }
         ui.clean ^= 1u;
         ui.msg_until = 0;
         mark();
@@ -781,8 +886,10 @@ static void input(void)
                 colour((uint32_t)clamp((int32_t)set.col + e[EN_K2], 0, NKEYS - 1));
             if (e[EN_SELECT])
                 move(faster(0, e[EN_SELECT]), 0);
-            if (e[EN_K1])                    /* clockwise: down */
-                move(0, faster(1, e[EN_K1]));
+            if (e[EN_K1])                    /* clockwise: up */
+                move(0, -faster(1, e[EN_K1]));
+            if (e[EN_PRESET])
+                grid_size(e[EN_PRESET]);
             if (e[EN_K3]) {
                 mark_cursor();
                 set.brush = (uint8_t)clamp((int32_t)set.brush + e[EN_K3], 1, 9);
@@ -944,18 +1051,18 @@ static void draw_gallery(void)
 
 static void draw_help(void)
 {
-    static const char *const H[][2] = {
+    static const char *const H[15][2] = {
         {"SELECT / K1", "MOVE"},       {"PLAY", "PAINT (HOLD + TURN)"}, {"REC", "ERASE"},
         {"SEQ", "KEEP PEN DOWN"},      {"KEYS / K2", "COLOUR"},         {"SEL", "PICK COLOUR HERE"},
         {"ARP", "FILL AREA"},          {"K3 / K4", "BRUSH / ZOOM"},     {"OCT- / OCT+", "UNDO / REDO"},
-        {"LFO", "MIRROR"},             {"ENV / FX", "GRID / PAPER"},    {"HOME", "JUST THE PICTURE"},
-        {"GLO", "PICTURES, NEW SIZE"},
+        {"LFO", "MIRROR"},             {"ENV / FX", "GRID LINES / PAPER"},    {"HOME", "JUST THE PICTURE"},
+        {"PRESETS", "GRID SIZE"},      {"REC + HOME", "CLEAR ALL"},     {"GLO", "PICTURES"},
     };
     uint32_t i, p;
     for (p = 0; p < 2u; p++) {
         cv_begin(240, 120, C_BLACK);
-        for (i = 0; i < 13u; i++) {
-            int32_t y = 6 + (int32_t)i * 18 - (int32_t)p * 120;
+        for (i = 0; i < 15u; i++) {
+            int32_t y = (int32_t)i * 16 - (int32_t)p * 120;
             if (y > -18 && y < 120) {
                 cv_text(8, y, &FONT_XS, H[i][0], RGB(255, 150, 200));
                 cv_text(98, y, &FONT_XS, H[i][1], C_WHITE);

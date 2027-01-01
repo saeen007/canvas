@@ -10,7 +10,8 @@ It keeps its pictures in the FM-1's flash, so it may overwrite what another firm
 | Control | What it does |
 | --- | --- |
 | SELECT | move left / right |
-| K1 | move up / down |
+| K1 | move up (turn right) / down (turn left) |
+| PRESETS | grid size, on any picture: 16, 24, 40, 60, 120 or 240 cells a side |
 | PLAY | paint; hold it and turn to draw a line |
 | REC | erase, the same way |
 | SEQ | keep the pen down, so both hands can turn |
@@ -20,13 +21,14 @@ It keeps its pictures in the FM-1's flash, so it may overwrite what another firm
 | OCT- / OCT+ | undo / redo |
 | K3 / K4 | brush size / zoom |
 | LFO | mirror: left-right, up-down, both |
-| ENV / FX | grid on or off / black or white paper |
+| REC + HOME | hold REC, press HOME: clear everything (OCT- brings it back) |
+| ENV / FX | grid lines on or off / black or white paper |
 | HOME | just the picture |
 | SAVE | save now (it also saves itself after about 10 seconds without a change) |
 | GLO | the six pictures: SELECT picks, PLAY opens, K1 sets a new one's size, REC held deletes |
 | EDIT | this list, on the screen |
 
-Sizes: 16, 24, 40, 60, 120 and 240 cells a side. Turning MASTER down silences the paint sounds.
+A smaller grid keeps less detail; turning back before you draw again, or OCT-, restores it. Turning MASTER down silences the paint sounds.
 
 Build: `./build.sh` (needs fm1-base and JieLi's toolchain). Simulator tests: `test/sim.sh test/basic.txt /tmp/out`.
 

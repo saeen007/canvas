@@ -1,0 +1,67 @@
+master 0
+wait 1500
+# K1 right is up
+turn K1 2
+wait 60
+expect y 10
+tap PLAY
+wait 60
+turn SELECT 3
+wait 60
+tap PLAY
+wait 60
+expect painted 2
+# smaller, larger and back: nothing lost
+turn PRESET -1
+wait 60
+expect n 16
+turn PRESET 1
+wait 60
+expect n 24
+expect painted 2
+turn PRESET 1
+wait 60
+turn PRESET 1
+wait 60
+turn PRESET 1
+wait 60
+expect n 120
+expect painted 50
+shot grid120.png
+turn PRESET 1
+wait 60
+turn PRESET 1
+wait 60
+expect n 240
+expect painted 200
+tap OCT-
+wait 60
+expect n 24
+expect painted 2
+tap OCT+
+wait 60
+expect n 240
+tap OCT-
+wait 60
+# clear, undo (the cell under REC too), redo, undo; then the strokes
+expect cell 8
+press REC
+wait 60
+tap HOME
+wait 60
+release REC
+wait 60
+expect painted 0
+shot cleared.png
+tap OCT-
+wait 60
+expect painted 2
+tap OCT+
+wait 60
+expect painted 0
+tap OCT-
+wait 60
+expect painted 2
+tap EDIT
+wait 60
+shot help.png

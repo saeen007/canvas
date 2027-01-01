@@ -18,7 +18,7 @@ wait 60
 expect col 19
 press PLAY
 wait 50
-turn K1 5
+turn K1 -5
 wait 60
 release PLAY
 wait 60
