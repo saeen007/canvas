@@ -44,7 +44,7 @@ expect n 240
 tap OCT-
 wait 60
 # clear, undo (the cell under REC too), redo, undo; then the strokes
-expect cell 8
+expect cell 68
 press REC
 wait 60
 tap HOME

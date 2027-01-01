@@ -4,7 +4,8 @@
 #include "fastmath.h"
 
 /* ---------------------------------------------------------------- colours --- */
-/* one a key, left to right; a cell holds 1 + its key, or 0: bare paper */
+/* one a key, left to right, each in nine shades: four towards black, itself, four towards white. A cell holds its tone
+ * (tone_of), or 0: bare paper */
 static const struct { const char *name; uint8_t r, g, b; } COL[NKEYS] = {
     {"BLACK", 0, 0, 0},            {"CHARCOAL", 50, 50, 58},     {"DARK GREY", 90, 90, 100},
     {"GREY", 140, 140, 150},       {"LIGHT GREY", 200, 200, 208},{"CREAM", 255, 236, 190},
@@ -16,7 +17,12 @@ static const struct { const char *name; uint8_t r, g, b; } COL[NKEYS] = {
     {"INDIGO", 80, 48, 200},       {"LAVENDER", 196, 168, 255},  {"PURPLE", 150, 50, 210},
     {"MAGENTA", 232, 32, 160},     {"PLUM", 96, 20, 88},         {"PINK", 255, 140, 190},
 };
-static uint16_t ink[32];                 /* a cell's value -> the panel's bytes; [0] the paper */
+#define SHADES 9u
+#define SHADE_MAX 4
+#define TONES (NKEYS * SHADES)               /* 243: 1 .. TONES, and 255 is free for the fill to mark with */
+_Static_assert(TONES < 255u, "a tone is a byte");
+static uint32_t tone_of(uint32_t key, int32_t shade) { return 1u + key * SHADES + (uint32_t)(shade + SHADE_MAX); }
+static uint16_t ink[256];                /* a cell's value -> the panel's bytes; [0] the paper */
 
 /* ---------------------------------------------------------------- picture --- */
 static const uint8_t SIZES[] = {16, 24, 40, 60, 120, 240};   /* all divide 240: a cell is a whole number of pixels */
@@ -29,14 +35,16 @@ static uint8_t pic_dirty;                    /* changed since it was saved */
 #define SET_MAGIC 0x434E5631u                /* "CNV1" */
 typedef struct {
     uint32_t magic;
-    uint8_t slot, col, brush, grid, size, seen, rsv[2];
+    uint8_t slot, col, brush, grid, size, seen;
+    int8_t shade;                            /* -4 darker .. 0 the colour itself .. 4 lighter */
+    uint8_t rsv;
 } settings_t;
 static settings_t set, set_saved;
 
 /* undo: runs of cells, each with the value it had (an undo swaps it with the one there, so the same list redoes) */
 #define LOG_N 4096u
-#define LOG_FIRST 0x80000000u                /* the first run of a stroke */
-static uint32_t lg[LOG_N] PLAT_POOL;         /* x | y << 8 | (len - 1) << 16 | value << 24 | LOG_FIRST */
+static uint32_t lg[LOG_N] PLAT_POOL;         /* x | y << 8 | (len - 1) << 16 | value << 24 */
+static uint8_t lg_first[LOG_N] PLAT_POOL;    /* 1 = the first run of a stroke */
 static uint32_t lg_lo, lg_pos, lg_hi;        /* counts, never wrapped: the oldest, now, the end of what redo has */
 static uint8_t stroke_new, stroke_lost;
 /* clearing and a new grid size change every cell: the whole picture before is kept instead, and the strokes' list
@@ -53,7 +61,8 @@ static void log_run(uint32_t y, uint32_t x, uint32_t len, uint32_t old)
 {
     if (stroke_lost)
         return;
-    lg[lg_pos % LOG_N] = x | y << 8 | (len - 1u) << 16 | old << 24 | (stroke_new ? LOG_FIRST : 0u);
+    lg[lg_pos % LOG_N] = x | y << 8 | (len - 1u) << 16 | old << 24;
+    lg_first[lg_pos % LOG_N] = stroke_new;
     stroke_new = bk_size = 0;
     if (bk == 2)                             /* drawn on after going back: nothing to redo */
         bk = 0;
@@ -62,7 +71,7 @@ static void log_run(uint32_t y, uint32_t x, uint32_t len, uint32_t old)
         bk = 0;
         do
             lg_lo++;
-        while (lg_lo < lg_pos && !(lg[lg_lo % LOG_N] & LOG_FIRST));
+        while (lg_lo < lg_pos && !lg_first[lg_lo % LOG_N]);
         if (lg_lo == lg_pos)                 /* this one alone is too long to keep */
             stroke_lost = 1;
     }
@@ -73,8 +82,8 @@ static void log_swap(uint32_t *e)
     uint8_t *p = px + (*e >> 8 & 255u) * n + (*e & 255u);
     uint32_t len = (*e >> 16 & 255u) + 1u, v = p[0], i;
     for (i = 0; i < len; i++)
-        p[i] = (uint8_t)(*e >> 24 & 31u);
-    *e = (*e & ~(31u << 24)) | v << 24;
+        p[i] = (uint8_t)(*e >> 24);
+    *e = (*e & 0xFFFFFFu) | v << 24;
 }
 
 static int undo(void)
@@ -83,7 +92,7 @@ static int undo(void)
         return 0;
     do
         log_swap(&lg[--lg_pos % LOG_N]);
-    while (lg_pos > lg_lo && !(lg[lg_pos % LOG_N] & LOG_FIRST));
+    while (lg_pos > lg_lo && !lg_first[lg_pos % LOG_N]);
     stroke();
     return 1;
 }
@@ -94,7 +103,7 @@ static int redo(void)
         return 0;
     do
         log_swap(&lg[lg_pos++ % LOG_N]);
-    while (lg_pos < lg_hi && !(lg[lg_pos % LOG_N] & LOG_FIRST));
+    while (lg_pos < lg_hi && !lg_first[lg_pos % LOG_N]);
     stroke();
     return 1;
 }
@@ -124,7 +133,7 @@ static int put_run(int32_t y, int32_t x0, int32_t x1, uint32_t v)
     return any;
 }
 
-/* flood fill from (x, y). Filled cells are marked 31 first; a region too tangled for the stack is finished by
+/* flood fill from (x, y). Filled cells are marked 255 first; a region too tangled for the stack is finished by
  * looking again along its edge, so any picture fills whole */
 #define FL_N 1024u
 static uint16_t fl[FL_N] PLAT_POOL;
@@ -165,7 +174,7 @@ static void flood(uint32_t x, uint32_t y, uint8_t v)
             while (a && r[a - 1u] == old)
                 a--;
             for (i = a; i <= b; i++)
-                r[i] = 31;
+                r[i] = 255;
             if (sy)
                 fl_near(sy - 1u, a, b, old);
             if (sy + 1u < n)
@@ -174,42 +183,56 @@ static void flood(uint32_t x, uint32_t y, uint8_t v)
         if (fl_over)                         /* some were not kept: old cells beside filled ones */
             for (i = 0; i < n * n && fl_n < FL_N; i++) {
                 uint32_t cx = i % n;
-                if (px[i] == old && ((cx && px[i - 1u] == 31) || (cx + 1u < n && px[i + 1u] == 31) ||
-                                     (i >= n && px[i - n] == 31) || (i + n < n * n && px[i + n] == 31)))
+                if (px[i] == old && ((cx && px[i - 1u] == 255) || (cx + 1u < n && px[i + 1u] == 255) ||
+                                     (i >= n && px[i - n] == 255) || (i + n < n * n && px[i + n] == 255)))
                     fl_push(cx, i / n);
             }
     } while (fl_n);
     for (y = 0; y < n; y++)
         for (x = 0; x < n;) {
             uint8_t *r = px + y * n;
-            if (r[x] != 31) {
+            if (r[x] != 255) {
                 x++;
                 continue;
             }
-            for (s = x; x < n && r[x] == 31; x++)
+            for (s = x; x < n && r[x] == 255; x++)
                 r[x] = v;
             log_run(y, s, x - s, old);
         }
 }
 
 /* ------------------------------------------------- pictures in the flash --- */
-/* Seven frames for six pictures: a save goes to a free frame, its head last, and only then is the old copy let go, so
- * a power cut leaves the old one. Cells are packed 8 to 5 bytes */
+/* A picture takes the 4 KB sectors it needs, wherever they are free: a head and the list of its tones in the first, then
+ * its cells, each as few bits as that list needs. A save goes to free sectors, its head last, and only then is the old
+ * copy let go, so a power cut leaves the old one. (Pictures of the first version, CVP1, are read as they are) */
 #define NSLOTS 6u
-#define FR_N 7u
-#define FR_BASE 0x97000u
-#define FR_SIZE 0x9000u
-#define FR_DATA 256u
-#define FR_MAGIC 0x31505643u                 /* "CVP1" */
-_Static_assert(FR_BASE + FR_N * FR_SIZE <= 0xDC000u, "the frames end below the store");
-_Static_assert(FR_DATA + 240u * 240u * 5u / 8u <= FR_SIZE, "the largest picture fits a frame");
+#define FL_BASE 0x97000u
+#define FL_NSEC 69u
+#define PIC_TONES 256u                       /* in the first sector: the tones, then the cells */
+#define PIC_CELLS 512u
+#define PIC_MAXSEC 15u
+#define PIC_MAGIC 0x32505643u                /* "CVP2" */
+#define OLD_MAGIC 0x31505643u                /* "CVP1": seven frames of nine sectors, 5 bits a cell */
+_Static_assert(FL_BASE + FL_NSEC * 4096u <= 0xDC000u, "the pictures end below the store");
+_Static_assert(PIC_CELLS + 240u * 240u <= PIC_MAXSEC * 4096u, "the largest picture, 8 bits a cell, has its sectors");
+typedef struct {
+    uint32_t magic, seq, crc;
+    uint8_t slot, n, paper, bits, tones, rsv[3];   /* tones: how many, less one */
+    uint8_t sec[16];
+} head_t;
 typedef struct {
     uint32_t magic, seq;
     uint8_t slot, n, paper, rsv;
     uint32_t crc;
-} head_t;
-static int8_t slot_fr[NSLOTS];               /* each picture's frame, -1 none */
-static uint32_t fr_seq, fr_next;
+} old_head_t;
+typedef struct {                             /* a picture found: n 0 = none */
+    uint32_t seq, cells;                     /* cells: where they begin, from the start of its first sector */
+    uint8_t n, paper, bits, nsec, old, sec[16], tone[256];
+} pic_t;
+static pic_t pics[NSLOTS];
+static uint32_t pic_seq = 1, sec_next;
+
+static const uint8_t *sec_ptr(uint32_t s) { return (const uint8_t *)plat_data(FL_BASE + s * 4096u); }
 
 static uint32_t crc_add(uint32_t c, const uint8_t *p, uint32_t len)
 {
@@ -223,11 +246,34 @@ static uint32_t crc_add(uint32_t c, const uint8_t *p, uint32_t len)
     }
     return c;
 }
-static uint32_t head_crc(const head_t *h, const uint8_t *data)   /* of the size and paper, then the cells */
+
+static uint32_t cell_bytes(uint32_t side, uint32_t bits) { return side * side * bits / 8u; }   /* (side * side: in eights) */
+
+static uint32_t pic_crc(const pic_t *p, const head_t *h)     /* of the head's fields, the tones and the cells */
 {
-    return ~crc_add(crc_add(0xFFFFFFFFu, &h->slot, 4), data, (uint32_t)h->n * h->n * 5u / 8u);
+    uint32_t c = crc_add(0xFFFFFFFFu, &h->slot, 24), at = PIC_CELLS, left = cell_bytes(p->n, p->bits);
+    c = crc_add(c, p->tone, h->tones + 1u);
+    while (left) {
+        uint32_t k = 4096u - (at & 4095u);
+        if (k > left)
+            k = left;
+        c = crc_add(c, sec_ptr(p->sec[at >> 12]) + (at & 4095u), k);
+        at += k;
+        left -= k;
+    }
+    return ~c;
 }
-static const head_t *fr_head(uint32_t f) { return (const head_t *)(const void *)plat_data(FR_BASE + f * FR_SIZE); }
+
+static uint32_t pic_cell(const pic_t *p, uint32_t i)         /* cell i of a saved picture */
+{
+    uint32_t bit = i * p->bits, at = p->cells + (bit >> 3), sh = bit & 7u;
+    uint32_t v = (uint32_t)sec_ptr(p->sec[at >> 12])[at & 4095u] >> sh;
+    if (sh + p->bits > 8u) {
+        at++;
+        v |= (uint32_t)sec_ptr(p->sec[at >> 12])[at & 4095u] << (8u - sh);
+    }
+    return p->tone[v & ((1u << p->bits) - 1u)];
+}
 
 static int size_ok(uint32_t v)
 {
@@ -238,100 +284,165 @@ static int size_ok(uint32_t v)
     return 0;
 }
 
-static void fr_drop(uint32_t f)              /* let go: its magic's bits cleared, no erase */
+static void head_drop(uint32_t sec)          /* let go: its magic's bits cleared, no erase */
 {
-    static const uint32_t zero = 0;
-    uint32_t z = zero;
-    plat_data_write(FR_BASE + f * FR_SIZE, &z, 4);
+    uint32_t z = 0;
+    plat_data_write(FL_BASE + sec * 4096u, &z, 4);
+}
+static void pic_drop(uint32_t slot)
+{
+    if (pics[slot].n)
+        head_drop(pics[slot].sec[0]);
+    pics[slot].n = 0;
 }
 
-static void fr_scan(void)
+static int pic_read(uint32_t s, pic_t *p, uint32_t *slot)    /* the picture whose head is in sector s; 0 = none */
 {
-    uint32_t f, s;
-    for (s = 0; s < NSLOTS; s++)
-        slot_fr[s] = -1;
-    for (f = 0; f < FR_N; f++) {
-        const head_t *h = fr_head(f);
-        if (!h || h->magic != FR_MAGIC || h->slot >= NSLOTS || !size_ok(h->n) || h->paper > 1u ||
-            head_crc(h, (const uint8_t *)h + FR_DATA) != h->crc)
-            continue;
-        if (h->seq >= fr_seq) {
-            fr_seq = h->seq + 1u;
-            fr_next = (f + 1u) % FR_N;
+    uint32_t i;
+    const head_t *h = (const head_t *)(const void *)sec_ptr(s);
+    memset(p, 0, sizeof *p);
+    if (h->magic == PIC_MAGIC) {
+        if (h->slot >= NSLOTS || !size_ok(h->n) || h->paper > 1u || !h->bits || h->bits > 8u || h->sec[0] != s)
+            return 0;
+        p->n = h->n;
+        p->bits = h->bits;
+        p->cells = PIC_CELLS;
+        p->nsec = (uint8_t)((PIC_CELLS + cell_bytes(p->n, p->bits) + 4095u) / 4096u);
+        for (i = 0; i < p->nsec; i++) {
+            if (h->sec[i] >= FL_NSEC)
+                return 0;
+            p->sec[i] = h->sec[i];
         }
-        s = h->slot;
-        if (slot_fr[s] >= 0) {               /* two copies (the power went between): the newer */
-            uint32_t o = (uint32_t)slot_fr[s];
-            if (fr_head(o)->seq > h->seq) {
-                fr_drop(f);
+        for (i = 0; i <= h->tones; i++)
+            p->tone[i] = sec_ptr(s)[PIC_TONES + i];
+        if (pic_crc(p, h) != h->crc)
+            return 0;
+        for (i = 0; i <= h->tones; i++)
+            if (p->tone[i] > TONES)
+                return 0;
+        p->seq = h->seq;
+        p->paper = h->paper;
+        *slot = h->slot;
+        return 1;
+    }
+    if (h->magic == OLD_MAGIC && s % 9u == 0 && s < 63u) {
+        const old_head_t *o = (const old_head_t *)(const void *)h;
+        if (o->slot >= NSLOTS || !size_ok(o->n) || o->paper > 1u ||
+            ~crc_add(crc_add(0xFFFFFFFFu, &o->slot, 4), sec_ptr(s) + 256, cell_bytes(o->n, 5)) != o->crc)
+            return 0;
+        p->old = 1;
+        p->n = o->n;
+        p->bits = 5;
+        p->cells = 256;
+        p->nsec = (uint8_t)((256u + cell_bytes(p->n, 5) + 4095u) / 4096u);
+        for (i = 0; i < p->nsec; i++)
+            p->sec[i] = (uint8_t)(s + i);
+        for (i = 1; i <= NKEYS; i++)
+            p->tone[i] = (uint8_t)tone_of(i - 1u, 0);
+        p->seq = o->seq;
+        p->paper = o->paper;
+        *slot = o->slot;
+        return 1;
+    }
+    return 0;
+}
+
+static void pic_scan(void)
+{
+    static pic_t p PLAT_POOL;
+    uint32_t s, k;
+    for (k = 0; k < NSLOTS; k++)
+        pics[k].n = 0;
+    for (s = 0; s < FL_NSEC; s++) {
+        if (!pic_read(s, &p, &k))
+            continue;
+        if (p.seq >= pic_seq) {
+            pic_seq = p.seq + 1u;
+            sec_next = (p.sec[p.nsec - 1u] + 1u) % FL_NSEC;
+        }
+        if (pics[k].n) {                     /* two copies (the power went between): the newer */
+            if (pics[k].seq > p.seq) {
+                head_drop(s);
                 continue;
             }
-            fr_drop(o);
+            head_drop(pics[k].sec[0]);
         }
-        slot_fr[s] = (int8_t)f;
+        pics[k] = p;
     }
 }
 
-static uint32_t cell_at(const uint8_t *d, uint32_t i)    /* cell i of packed cells */
+static int pic_save(void)                    /* 0 = saved, 1 = no room, -1 = the flash failed */
 {
-    uint32_t bit = i * 5u, b = bit >> 3, sh = bit & 7u, v = d[b] >> sh;
-    if (sh > 3u)
-        v |= (uint32_t)d[b + 1u] << (8u - sh);
-    return v & 31u;
-}
-
-static int pic_save(void)                    /* 0 = saved */
-{
-    uint32_t f = fr_next, k, s, i, len = n * n * 5u / 8u, base, at = 0;
-    uint8_t buf[240];
+    static pic_t p PLAT_POOL;
+    static uint8_t used[FL_NSEC], code[256];
+    uint8_t buf[256];
     head_t h;
-    for (k = 0; k < FR_N; k++, f = (f + 1u) % FR_N) {   /* a frame no picture is in */
-        for (s = 0; s < NSLOTS && slot_fr[s] != (int8_t)f; s++)
-            ;
-        if (s == NSLOTS)
-            break;
-    }
-    base = FR_BASE + f * FR_SIZE;
-    for (k = 0; k < FR_DATA + len; k += 4096u)
-        if (plat_data_erase(base + k))
-            return -1;
-    for (i = 0; i < n * n;) {
-        uint32_t o = 0;
-        while (o < sizeof buf && i < n * n) {
-            uint32_t lo = 0, hi = 0;         /* eight cells: 20 bits and 20 bits */
-            for (k = 0; k < 4u; k++) {
-                lo |= (uint32_t)px[i + k] << (5u * k);
-                hi |= (uint32_t)px[i + 4u + k] << (5u * k);
-            }
-            buf[o] = (uint8_t)lo;
-            buf[o + 1] = (uint8_t)(lo >> 8);
-            buf[o + 2] = (uint8_t)(lo >> 16 | hi << 4);
-            buf[o + 3] = (uint8_t)(hi >> 4);
-            buf[o + 4] = (uint8_t)(hi >> 12);
-            o += 5u;
-            i += 8u;
+    uint32_t i, k, s, cnt = 0, at, acc = 0, nacc = 0, o = 0;
+    memset(&p, 0, sizeof p);
+    memset(&h, 0, sizeof h);
+    memset(used, 0, sizeof used);
+    memset(code, 0, sizeof code);
+    for (i = 0; i < n * n; i++)              /* the tones in it, each with its number */
+        code[px[i]] = 1;
+    for (i = 0; i < 256u; i++)
+        if (code[i]) {
+            code[i] = (uint8_t)cnt;
+            p.tone[cnt++] = (uint8_t)i;
         }
-        if (plat_data_write(base + FR_DATA + at, buf, o))
+    for (p.bits = 1; 1u << p.bits < cnt; p.bits++)
+        ;
+    p.n = (uint8_t)n;
+    p.paper = paper;
+    p.seq = pic_seq;
+    p.cells = PIC_CELLS;
+    p.nsec = (uint8_t)((PIC_CELLS + cell_bytes(n, p.bits) + 4095u) / 4096u);
+    for (k = 0; k < NSLOTS; k++)
+        for (i = 0; pics[k].n && i < pics[k].nsec; i++)
+            used[pics[k].sec[i]] = 1;
+    for (i = 0, s = sec_next, k = 0; i < FL_NSEC && k < p.nsec; i++, s = (s + 1u) % FL_NSEC)
+        if (!used[s])
+            p.sec[k++] = (uint8_t)s;
+    if (k < p.nsec)
+        return 1;
+    for (i = 0; i < p.nsec; i++)
+        if (plat_data_erase(FL_BASE + p.sec[i] * 4096u))
             return -1;
-        at += o;
-    }
-    h.magic = FR_MAGIC;
-    h.seq = fr_seq;
-    h.slot = set.slot;
-    h.n = (uint8_t)n;
-    h.paper = paper;
-    h.rsv = 0;
-    h.crc = head_crc(&h, plat_data(base + FR_DATA));
-    for (i = 0; i < n * n; i++)              /* read back before the old copy goes */
-        if (cell_at(plat_data(base + FR_DATA), i) != px[i])
-            return -1;
-    if (plat_data_write(base, &h, sizeof h) || fr_head(f)->magic != FR_MAGIC || fr_head(f)->crc != h.crc)
+    if (plat_data_write(FL_BASE + p.sec[0] * 4096u + PIC_TONES, p.tone, 256))
         return -1;
-    if (slot_fr[set.slot] >= 0)
-        fr_drop((uint32_t)slot_fr[set.slot]);
-    slot_fr[set.slot] = (int8_t)f;
-    fr_seq++;
-    fr_next = (f + 1u) % FR_N;
+    for (i = 0, at = PIC_CELLS; i < n * n; i++) {
+        acc |= (uint32_t)code[px[i]] << nacc;
+        nacc += p.bits;
+        while (nacc >= 8u) {
+            buf[o++] = (uint8_t)acc;
+            acc >>= 8;
+            nacc -= 8u;
+        }
+        if (o == sizeof buf || (i + 1u == n * n && o)) {     /* (a page at a time: never over a sector's end) */
+            if (plat_data_write(FL_BASE + p.sec[at >> 12] * 4096u + (at & 4095u), buf, o))
+                return -1;
+            at += o;
+            o = 0;
+        }
+    }
+    for (i = 0; i < n * n; i++)              /* read back before the old copy goes */
+        if (pic_cell(&p, i) != px[i])
+            return -1;
+    h.magic = PIC_MAGIC;
+    h.seq = p.seq;
+    h.slot = set.slot;
+    h.n = p.n;
+    h.paper = p.paper;
+    h.bits = p.bits;
+    h.tones = (uint8_t)(cnt - 1u);
+    for (i = 0; i < p.nsec; i++)
+        h.sec[i] = p.sec[i];
+    h.crc = pic_crc(&p, &h);
+    if (plat_data_write(FL_BASE + p.sec[0] * 4096u, &h, sizeof h) || memcmp(sec_ptr(p.sec[0]), &h, sizeof h))
+        return -1;
+    pic_drop(set.slot);
+    pics[set.slot] = p;
+    pic_seq++;
+    sec_next = (p.sec[p.nsec - 1u] + 1u) % FL_NSEC;
     pic_dirty = 0;
     return 0;
 }
@@ -348,8 +459,9 @@ static volatile float ping_inc;
 static volatile uint32_t ping_ct;
 static float ping_ph, ping_lv, ping_env, gain_now;
 
-static void ping(uint32_t v)
+static void ping(uint32_t v)                 /* a tone, by its key */
 {
+    v = 1u + (v - 1u) / SHADES;
     ping_inc = 440.0f * fm_exp2f((float)((int32_t)v - 1 + 53 - 69) / 12.0f) / 44100.0f;
     ping_ct++;
 }
@@ -393,6 +505,7 @@ static struct {
     uint8_t sel, newsize;                /* the gallery: the picture picked, a new one's size */
 } ui;
 
+static uint32_t tone_now(void) { return tone_of(set.col, set.shade); }
 static void mark(void) { ui.strips = 63; }
 static void mark_px(int32_t y0, int32_t y1)
 {
@@ -511,7 +624,7 @@ static int paint_box(int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint32_t v)
 }
 static void paint(void)                      /* the brush at the cursor, and its mirror images */
 {
-    uint32_t v = ui.pen == 2 ? 0u : 1u + set.col;
+    uint32_t v = ui.pen == 2 ? 0u : tone_now();
     int32_t x0, y0, x1, y1, e = (int32_t)n - 1;
     int any;
     brush_box(&x0, &y0, &x1, &y1);
@@ -566,20 +679,23 @@ static void inks(void)
 {
     uint32_t i;
     ink[0] = swap16(paper ? C_WHITE : C_BLACK);
-    for (i = 0; i < NKEYS; i++)
-        ink[1u + i] = swap16(RGB(COL[i].r, COL[i].g, COL[i].b));
+    for (i = 0; i < TONES; i++) {
+        static const uint8_t MIX[SHADES] = {166, 123, 82, 41, 0, 46, 92, 138, 184};   /* of 256: black, then white */
+        uint32_t k = i / SHADES, sh = i % SHADES, m = MIX[sh], w = sh > SHADE_MAX ? 255u * m : 0u, l = 256u - m;
+        uint32_t cr = (COL[k].r * l + w) >> 8, cg = (COL[k].g * l + w) >> 8, cb = (COL[k].b * l + w) >> 8;
+        ink[1u + i] = swap16(RGB(cr, cg, cb));
+    }
 }
 
 static void pic_open(uint32_t s, uint32_t size)      /* picture s, or a new one of size */
 {
     uint32_t i;
     set.slot = (uint8_t)s;
-    if (slot_fr[s] >= 0) {
-        const head_t *h = fr_head((uint32_t)slot_fr[s]);
-        n = h->n;
-        paper = h->paper;
+    if (pics[s].n) {
+        n = pics[s].n;
+        paper = pics[s].paper;
         for (i = 0; i < n * n; i++)
-            px[i] = (uint8_t)cell_at((const uint8_t *)h + FR_DATA, i);
+            px[i] = (uint8_t)pic_cell(&pics[s], i);
     } else {
         n = size;
         paper = 0;
@@ -691,45 +807,57 @@ static void view_to(uint32_t v)
 
 static void save_now(int loud)
 {
-    int bad = pic_dirty || slot_fr[set.slot] < 0 ? pic_save() : 0;
+    int bad = pic_dirty || !pics[set.slot].n ? pic_save() : 0;
     settings_save();
     ui.edit_t = plat_ms();
     if (bad)
-        app_say("SAVE", "FAILED");
+        app_say(bad > 0 ? "NO ROOM" : "SAVE", bad > 0 ? "DELETE ONE IN GLO" : "FAILED");
     else if (loud)
         say_int("SAVED PICTURE", set.slot + 1u);
 }
 
-static void colour(uint32_t c)
+static void colour(uint32_t c, int32_t shade)
 {
+    char t[16];
     set.col = (uint8_t)c;
-    app_say(COL[c].name, "");
+    set.shade = (int8_t)shade;
+    t[0] = 0;
+    if (shade) {
+        cat(t, shade > 0 ? "LIGHT " : "DARK ");
+        cat_int(t, (uint32_t)(shade > 0 ? shade : -shade));
+    }
+    app_say(COL[c].name, t);
     ui.msg_sw = (int8_t)c;
     stroke();
     mark_cursor();
     if (ui.pen)
         paint();
     else
-        ping(1u + c);
+        ping(tone_now());
 }
 
 static void gallery_button(uint32_t k, uint32_t now)
 {
-    if (k == B_PLAY || k == B_SEL) {
+    if ((k == B_GLO || k == B_HOME || k == B_PLAY || k == B_SEL) && pic_dirty) {   /* not saved: it is kept as it is */
+        if (ui.sel == set.slot || k == B_GLO || k == B_HOME)
+            view_to(V_DRAW);
+        else
+            app_say("NO ROOM", "DELETE ONE");
+    } else if (k == B_PLAY || k == B_SEL) {
         pic_open(ui.sel, SIZES[ui.newsize]);
         set.size = ui.newsize;
         view_to(V_DRAW);
-        if (slot_fr[ui.sel] < 0) {
+        if (!pics[ui.sel].n) {
             char t[16];
             size_text(t, n);
             app_say("NEW", t);
         } else
             say_int("PICTURE", ui.sel + 1u);
     } else if (k == B_GLO || k == B_HOME) {
-        if (slot_fr[set.slot] < 0)           /* it was deleted here: a clean one in its place */
+        if (!pics[set.slot].n)           /* it was deleted here: a clean one in its place */
             pic_open(set.slot, n);
         view_to(V_DRAW);
-    } else if (k == B_REC && slot_fr[ui.sel] >= 0) {
+    } else if (k == B_REC && pics[ui.sel].n) {
         ui.rec_t = now ? now : 1u;
         app_say("HOLD REC", "TO DELETE");
     }
@@ -756,10 +884,10 @@ static void draw_button(uint32_t k)
         break;
     case B_ARP:
         stroke();
-        if (px[(uint32_t)ui.cy * n + (uint32_t)ui.cx] != 1u + set.col) {
-            flood((uint32_t)ui.cx, (uint32_t)ui.cy, (uint8_t)(1u + set.col));
+        if (px[(uint32_t)ui.cy * n + (uint32_t)ui.cx] != tone_now()) {
+            flood((uint32_t)ui.cx, (uint32_t)ui.cy, (uint8_t)tone_now());
             touched();
-            ping(1u + set.col);
+            ping(tone_now());
             mark();
         }
         app_say("FILL", stroke_lost ? "TOO BIG TO UNDO" : "");
@@ -768,7 +896,7 @@ static void draw_button(uint32_t k)
     case B_SEL:
         v = px[(uint32_t)ui.cy * n + (uint32_t)ui.cx];
         if (v)
-            colour(v - 1u);
+            colour((v - 1u) / SHADES, (int32_t)((v - 1u) % SHADES) - SHADE_MAX);
         else
             app_say("NO COLOUR", "HERE");
         break;
@@ -815,8 +943,6 @@ static void draw_button(uint32_t k)
     case B_GLO:
         if (pic_dirty)
             save_now(0);
-        if (pic_dirty)                       /* not saved: stay, or opening another would lose it */
-            break;
         ui.sel = set.slot;
         view_to(V_GALLERY);
         break;
@@ -847,7 +973,7 @@ static void input(void)
             ui.rec_t = 0;
             ui.whole = 1;
         }
-        if (e[EN_K1] && slot_fr[ui.sel] < 0) {
+        if (e[EN_K1] && !pics[ui.sel].n) {
             ui.newsize = (uint8_t)clamp((int32_t)ui.newsize + (e[EN_K1] > 0 ? 1 : -1), 0, NSIZES - 1);
             ui.whole = 1;
         }
@@ -858,8 +984,11 @@ static void input(void)
             ui.rec_t = 0;
         else if (ui.rec_t && now - ui.rec_t > 1500u) {
             ui.rec_t = 0;
-            fr_drop((uint32_t)slot_fr[ui.sel]);
-            slot_fr[ui.sel] = -1;
+            pic_drop(ui.sel);
+            if (ui.sel == set.slot)
+                pic_dirty = 0;
+            else if (pic_dirty)              /* there may be room now */
+                save_now(0);
             say_int("DELETED PICTURE", ui.sel + 1u);
         }
     } else {
@@ -881,9 +1010,11 @@ static void input(void)
             }
             for (k = 0; k < NKEYS; k++)
                 if (kd >> k & 1u)
-                    colour(k);
+                    colour(k, 0);
             if (e[EN_K2])
-                colour((uint32_t)clamp((int32_t)set.col + e[EN_K2], 0, NKEYS - 1));
+                colour((uint32_t)clamp((int32_t)set.col + e[EN_K2], 0, NKEYS - 1), 0);
+            if (e[EN_ALGO])                  /* more white, or more black, in the same colour */
+                colour(set.col, clamp(set.shade + (e[EN_ALGO] > 0 ? 1 : -1), -SHADE_MAX, SHADE_MAX));
             if (e[EN_SELECT])
                 move(faster(0, e[EN_SELECT]), 0);
             if (e[EN_K1])                    /* clockwise: up */
@@ -931,7 +1062,7 @@ static void draw_cursor(int32_t top)
     x1 = (clamp(x1, 0, (int32_t)n - 1) + 1 - ui.vx) * ui.cpx - 1;
     y1 = (clamp(y1, 0, (int32_t)n - 1) + 1 - ui.vy) * ui.cpx - 1;
     if (ui.blink && !ui.pen)                 /* what PLAY would put here */
-        cv_rect(x0, y0 - top, x1 - x0 + 1, y1 - y0 + 1, swap16(ink[1u + set.col]));
+        cv_rect(x0, y0 - top, x1 - x0 + 1, y1 - y0 + 1, swap16(ink[tone_now()]));
     if (x1 - x0 < 6) {                       /* too small to find: a wider frame, the cells around left in view */
         x0 -= 2, x1 += 2;
     }
@@ -948,9 +1079,16 @@ static void draw_msg(int32_t y)              /* the message bar, its top at canv
     cv_rect(0, y, 240, 30, C_BLACK);
     cv_rect(0, ui.msg_top && ui.view == V_DRAW ? y + 29 : y, 240, 1, C_DIM);
     if (ui.msg_sw >= 0) {
-        cv_rect(x, y + 6, 26, 18, C_GRAY);
-        cv_rect(x + 1, y + 7, 24, 16, swap16(ink[1 + ui.msg_sw]));
-        x += 36;
+        int32_t k;                           /* its nine shades, the one picked taller and framed */
+        for (k = -SHADE_MAX; k <= SHADE_MAX; k++, x += 9) {
+            int on = k == set.shade;
+            if (on)
+                cv_rect(x - 1, y + 3, 11, 24, C_WHITE);
+            cv_rect(x, y + (on ? 4 : 9), 9, on ? 22 : 12, swap16(ink[tone_of((uint32_t)ui.msg_sw, k)]));
+            if (on)
+                cv_rect(x + 9, y + 3, 1, 24, C_WHITE);
+        }
+        x += 8;
     }
     x = cv_text(x, y + 6, &FONT_B, ui.msg[0], C_WHITE);
     cv_text(x + 8, y + 6, &FONT_B, ui.msg[1], RGB(255, 150, 200));
@@ -1018,12 +1156,11 @@ static void draw_gallery(void)
             int on = s == ui.sel;
             cv_rect(x0 - 3, 1, 74, 74, on ? C_WHITE : C_LINE);
             cv_rect(x0 - 1, 3, 70, 70, C_BLACK);
-            if (slot_fr[s] >= 0) {
-                const head_t *h = fr_head((uint32_t)slot_fr[s]);
-                const uint8_t *d = (const uint8_t *)h + FR_DATA;
+            if (pics[s].n) {
+                const pic_t *h = &pics[s];
                 for (y = 0; y < 68u; y++)
                     for (x = 0; x < 68u; x++) {
-                        uint32_t v = cell_at(d, y * h->n / 68u * h->n + x * h->n / 68u);
+                        uint32_t v = pic_cell(h, y * h->n / 68u * h->n + x * h->n / 68u);
                         cv_px[(y + 4u) * 240u + (uint32_t)x0 + x] = v ? ink[v] : swap16(h->paper ? C_WHITE : C_BLACK);
                     }
                 t[0] = 0;
@@ -1045,14 +1182,14 @@ static void draw_gallery(void)
     if (ui.msg_until)
         draw_msg(0);
     else
-        cv_text(10, 8, &FONT_XS, slot_fr[ui.sel] >= 0 ? "PLAY: OPEN     HOLD REC: DELETE" : "PLAY: START     K1: SIZE", C_GRAY);
+        cv_text(10, 8, &FONT_XS, pics[ui.sel].n ? "PLAY: OPEN     HOLD REC: DELETE" : "PLAY: START     K1: SIZE", C_GRAY);
     cv_blit(0, 210);
 }
 
 static void draw_help(void)
 {
     static const char *const H[15][2] = {
-        {"SELECT / K1", "MOVE"},       {"PLAY", "PAINT (HOLD + TURN)"}, {"REC", "ERASE"},
+        {"SELECT / K1", "MOVE"},       {"PLAY / REC", "PAINT / ERASE (HOLD)"}, {"ALGORITHM", "LIGHTER / DARKER"},
         {"SEQ", "KEEP PEN DOWN"},      {"KEYS / K2", "COLOUR"},         {"SEL", "PICK COLOUR HERE"},
         {"ARP", "FILL AREA"},          {"K3 / K4", "BRUSH / ZOOM"},     {"OCT- / OCT+", "UNDO / REDO"},
         {"LFO", "MIRROR"},             {"ENV / FX", "GRID LINES / PAPER"},    {"HOME", "JUST THE PICTURE"},
@@ -1074,9 +1211,9 @@ static void draw_help(void)
 
 void app_init(void)
 {
-    fr_scan();
+    pic_scan();
     if (plat_store_load(OBJ_SETTINGS, &set, sizeof set) != (int)sizeof set || set.magic != SET_MAGIC ||
-        set.slot >= NSLOTS || set.col >= NKEYS || !set.brush || set.brush > 9u || set.grid > 1u || set.size >= NSIZES) {
+        set.slot >= NSLOTS || set.col >= NKEYS || !set.brush || set.brush > 9u || set.grid > 1u || set.shade < -SHADE_MAX || set.shade > SHADE_MAX || set.size >= NSIZES) {
         memset(&set, 0, sizeof set);
         set.magic = SET_MAGIC;
         set.col = 7;                         /* red */
@@ -1148,8 +1285,25 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "view")) *got = ui.view;
     else if (!strcmp(what, "cell")) *got = px[(uint32_t)ui.cy * n + (uint32_t)ui.cx];
     else if (!strcmp(what, "painted")) { for (i = 0; i < n * n; i++) *got += px[i] != 0; }
-    else if (!strcmp(what, "pictures")) { for (i = 0; i < NSLOTS; i++) *got += slot_fr[i] >= 0; }
-    else return 0;
+    else if (!strcmp(what, "pictures")) { for (i = 0; i < NSLOTS; i++) *got += pics[i].n != 0; }
+    else if (!strcmp(what, "shade")) *got = set.shade;
+    else if (!strcmp(what, "slotn")) *got = pics[set.slot].n;
+    else if (!strcmp(what, "tones")) {       /* every tone there is, and noise: the most a picture can take */
+        for (i = 0; i < n * n; i++)
+            px[i] = (uint8_t)(i * 2654435761u >> 16) % (TONES + 1u);
+        touched();
+        mark();
+    } else if (!strcmp(what, "first")) {     /* a picture of the first version, in slot 6 */
+        uint8_t d[256 + 160];
+        old_head_t h = {OLD_MAGIC, 9, 5, 16, 1, 0, 0};
+        memset(d, 0xFF, sizeof d);
+        for (i = 0; i < 160u; i += 5u)       /* eight cells of 8: red */
+            d[256 + i] = 0x08, d[257 + i] = 0x21, d[258 + i] = 0x84, d[259 + i] = 0x10, d[260 + i] = 0x42;
+        h.crc = ~crc_add(crc_add(0xFFFFFFFFu, &h.slot, 4), d + 256, 160);
+        memcpy(d, &h, sizeof h);
+        plat_data_erase(FL_BASE + 54u * 4096u);
+        plat_data_write(FL_BASE + 54u * 4096u, d, sizeof d);
+    } else return 0;
     return 1;
 }
 #endif

@@ -16,6 +16,7 @@ It keeps its pictures in the FM-1's flash, so it may overwrite what another firm
 | REC | erase, the same way |
 | SEQ | keep the pen down, so both hands can turn |
 | Piano keys | 27 colours, one a key (K2 steps through them) |
+| ALGORITHM | nine shades of the colour: right adds white, left adds black |
 | SEL | pick up the colour under the cursor |
 | ARP | fill an area |
 | OCT- / OCT+ | undo / redo |
@@ -28,7 +29,8 @@ It keeps its pictures in the FM-1's flash, so it may overwrite what another firm
 | GLO | the six pictures: SELECT picks, PLAY opens, K1 sets a new one's size, REC held deletes |
 | EDIT | this list, on the screen |
 
-A smaller grid keeps less detail; turning back before you draw again, or OCT-, restores it. Turning MASTER down silences the paint sounds.
+A smaller grid keeps less detail; turning back before you draw again, or OCT-, restores it. Six pictures fit in the flash unless several are 240 x 240 with a great many shades; then it says NO ROOM and keeps the
+picture on the screen until one is deleted. Turning MASTER down silences the paint sounds.
 
 Build: `./build.sh` (needs fm1-base and JieLi's toolchain). Simulator tests: `test/sim.sh test/basic.txt /tmp/out`.
 

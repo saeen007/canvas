@@ -1,0 +1,28 @@
+master 0
+wait 1500
+# a picture saved by the first version still opens, and is saved again in the new way
+expect first 0
+reboot
+wait 1500
+expect pictures 1
+tap GLO
+wait 300
+turn SELECT 5
+wait 50
+shot old.png
+tap PLAY
+wait 300
+expect n 16
+expect paper 1
+expect painted 256
+expect cell 68
+tap REC
+wait 100
+tap SAVE
+wait 900
+reboot
+wait 1500
+expect slot 5
+expect painted 255
+expect paper 1
+expect pictures 1

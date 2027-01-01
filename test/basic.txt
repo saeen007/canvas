@@ -12,7 +12,7 @@ expect painted 0
 tap PLAY
 wait 60
 expect painted 1
-expect cell 8
+expect cell 68
 tapkey 19
 wait 60
 expect col 19
@@ -37,7 +37,7 @@ tapkey 11
 tap ARP
 wait 60
 expect painted 6
-expect cell 12
+expect cell 104
 tap OCT-
 wait 60
 expect painted 6
