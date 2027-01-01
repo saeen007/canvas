@@ -1,0 +1,113 @@
+master 0
+wait 1500
+# a 240 x 240 picture in slot 2, full of noise by mirror drawing, kept over a restart
+tap GLO
+wait 200
+expect view 1
+turn SELECT 1
+wait 50
+turn K1 1
+wait 50
+turn K1 1
+wait 50
+turn K1 1
+wait 50
+turn K1 1
+wait 50
+shot gallery-new.png
+tap PLAY
+wait 200
+expect view 0
+expect n 240
+expect slot 1
+tap LFO
+wait 50
+tap LFO
+wait 50
+tap LFO
+wait 50
+shot mirror240.png
+press PLAY
+wait 50
+turn SELECT -30
+wait 100
+turn K1 -40
+wait 100
+tapkey 20
+wait 50
+turn SELECT -40
+wait 100
+release PLAY
+wait 1500
+turn K3 8
+wait 100
+press PLAY
+wait 50
+turn K1 15
+wait 100
+release PLAY
+wait 1500
+shot art240.png
+turn K4 1
+wait 50
+turn K4 1
+wait 50
+turn K4 1
+wait 1500
+shot zoom240.png
+# flood the outside: big, and it undoes
+turn SELECT -9
+wait 400
+turn SELECT -9
+wait 400
+tapkey 18
+tap ARP
+wait 100
+tap OCT-
+wait 100
+tap OCT+
+wait 100
+expect dirty 1
+tap SAVE
+wait 800
+shot saved.png
+expect dirty 0
+expect pictures 1
+tap FX
+wait 100
+expect paper 1
+tap HOME
+wait 100
+shot clean.png
+wait 11000
+expect dirty 0
+reboot
+wait 1500
+expect n 240
+expect slot 1
+expect paper 1
+expect pictures 1
+expect col 18
+tap HOME
+wait 100
+shot after.png
+tap HOME
+tap GLO
+wait 200
+shot gallery.png
+press REC
+wait 1700
+release REC
+wait 100
+expect pictures 0
+shot deleted.png
+tap HOME
+wait 200
+expect view 0
+expect painted 0
+tap EDIT
+wait 100
+shot help.png
+tap EDIT
+wait 100
+expect view 0

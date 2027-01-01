@@ -1,0 +1,15 @@
+name = "CANVAS"
+id_prefix = "FM-1_226"         # package identity (C-A-N on a phone keypad); keep it once released
+usb_manufacturer = "Junaid Syed"
+usb_product = "CANVAS FM-1"
+o2 = []
+words = "words.tsv"
+usb_audio_in = false           # a drawing toy: no USB audio needed
+usb_audio_out = false
+tagline = "pixel art on the FM-1's own screen"
+repo = "https://github.com/saeen007/canvas"
+licence = "MPL-2.0"
+credits = "Built on fm1-base by Charles Vestal and felucca-bsp by Leo Kuroshita."
+author = "Junaid Syed"
+description = "Turns the FM-1's screen into a pixel art canvas. Two knobs move the cursor, the piano keys are 27 colours, and a button fills the pixels. Mirror drawing, flood fill, undo, zoom, and six saved pictures from 16 x 16 to the full 240 x 240."
+tags = ["utility"]

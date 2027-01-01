@@ -1,0 +1,52 @@
+master 2000
+wait 1500
+shot start.png
+expect n 24
+expect painted 0
+expect x 12
+# move, paint one, then a line while PLAY is held
+turn SELECT 2
+wait 60
+expect x 14
+expect painted 0
+tap PLAY
+wait 60
+expect painted 1
+expect cell 8
+tapkey 19
+wait 60
+expect col 19
+press PLAY
+wait 50
+turn K1 5
+wait 60
+release PLAY
+wait 60
+expect painted 6
+expect y 17
+shot line.png
+# undo the line (the red cell back), then redo
+tap OCT-
+wait 60
+expect painted 1
+tap OCT+
+wait 60
+expect painted 6
+# flood the rest: a full canvas, and undone
+tapkey 11
+tap ARP
+wait 60
+expect painted 6
+expect cell 12
+tap OCT-
+wait 60
+expect painted 6
+turn SELECT 3
+wait 50
+tap ARP
+wait 60
+expect painted 576
+shot fill.png
+tap OCT-
+wait 60
+expect painted 6
