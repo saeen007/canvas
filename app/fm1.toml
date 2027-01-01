@@ -1,4 +1,5 @@
 name = "CANVAS"
+title = "CANVAS"                # the name people see on the hubs (else it is usb_manufacturer)
 id_prefix = "FM-1_226"         # package identity (C-A-N on a phone keypad); keep it once released
 usb_manufacturer = "Junaid Syed"
 usb_product = "CANVAS FM-1"
