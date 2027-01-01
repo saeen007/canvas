@@ -9,5 +9,6 @@
   "video": "https://raw.githubusercontent.com/saeen007/canvas/main/docs/canvas-tour.mp4",
   "image": "docs/card.png",
   "color": "#FF78B4",
-  "sounds": "none – all synthesised"
+  "sounds": "none – all synthesised",
+  "verify": "hub-bf96e438"
 }
